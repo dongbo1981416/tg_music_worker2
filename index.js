@@ -21,50 +21,83 @@ async function fetchTimeout(url, opts = {}, ms = 20000) {
 }
 
 let lastDebug = ''
+const BROWSER_HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36' }
+
+async function searchPrimary(keyword) {
+  const r = await fetchTimeout(SEARCH_API + '?kw=' + encodeURIComponent(keyword) + '&sharecode=' + SHARECODE, { headers: { ...BROWSER_HEADERS, Referer: 'https://a6f1e0516773f4d59.app.workbuddy.host/' } })
+  const txt = await r.text()
+  lastDebug = 'primary ' + r.status + ' len=' + txt.length
+  const j = JSON.parse(txt)
+  return ((j && j.songs) || []).map((s) => ({ name: s.name, singer: s.singer, src: '五源合一' }))
+}
+
+async function searchKuwo(keyword) {
+  const url = 'http://search.kuwo.cn/r.s?all=' + encodeURIComponent(keyword) + '&ft=music&itemset=web_2013&client=kt&pn=0&rn=8&rformat=json&encoding=utf8'
+  const r = await fetchTimeout(url, { headers: BROWSER_HEADERS })
+  const txt = await r.text()
+  const j = JSON.parse(txt.replace(/'/g, '"'))
+  return ((j && j.abslist) || []).map((s) => ({
+    name: String(s.SONGNAME || '').replace(/&nbsp;/g, ' '),
+    singer: String(s.ARTIST || '').replace(/&nbsp;/g, ' '),
+    src: '酷我',
+  })).filter((s) => s.name)
+}
+
+async function searchKugou(keyword) {
+  const url = 'http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=' + encodeURIComponent(keyword) + '&page=1&pagesize=8'
+  const r = await fetchTimeout(url, { headers: BROWSER_HEADERS })
+  const j = await r.json()
+  return (((j.data || {}).info) || []).map((s) => ({ name: s.songname, singer: s.singername, src: '酷狗' })).filter((s) => s.name)
+}
+
 async function search(keyword) {
-  try {
-    const r = await fetchTimeout(SEARCH_API + '?kw=' + encodeURIComponent(keyword) + '&sharecode=' + SHARECODE, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36', 'Referer': 'https://a6f1e0516773f4d59.app.workbuddy.host/' } })
-    const txt = await r.text()
-    lastDebug = 'primary ' + r.status + ' len=' + txt.length + ' ' + txt.slice(0, 120)
-    const j = JSON.parse(txt)
-    if (j && Array.isArray(j.songs) && j.songs.length) return j.songs.slice(0, 8)
-  } catch (e) { lastDebug = 'primary err ' + String(e) }
-  try {
-    const url = 'https://music.163.com/api/search/get/web?s=' + encodeURIComponent(keyword) + '&type=1&offset=0&limit=8'
-    const r = await fetchTimeout(url, { headers: { Referer: 'https://music.163.com', Cookie: 'appver=2.0.2' } })
-    const j = await r.json()
-    return ((j.result && j.result.songs) || []).map((s) => ({
-      name: s.name,
-      singer: (s.artists || []).map((a) => a.name).join('/'),
-      id: s.id,
-    }))
-  } catch (e) {}
-  return []
+  const results = await Promise.allSettled([searchPrimary(keyword), searchKuwo(keyword), searchKugou(keyword)])
+  const seen = new Set()
+  const merged = []
+  // interleave sources so every source shows up in the list
+  const lists = results.map((r) => (r.status === 'fulfilled' ? r.value : []))
+  for (let i = 0; merged.length < 10; i++) {
+    let added = false
+    for (const list of lists) {
+      const s = list[i]
+      if (!s) continue
+      added = true
+      const key = (s.name + '|' + s.singer).toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      merged.push(s)
+      if (merged.length >= 10) break
+    }
+    if (!added) break
+  }
+  return merged
 }
 
 async function resolve(song) {
   try {
     const r = await fetchTimeout(
       RESOLVE_API + '?name=' + encodeURIComponent(song.name) + '&singer=' + encodeURIComponent(song.singer) + '&sharecode=' + SHARECODE,
-      {},
+      { headers: BROWSER_HEADERS },
       25000
     )
     const j = await r.json()
     if (j && j.url && /^https?:\/\//i.test(j.url)) return { url: j.url, source: j.source || '五源合一' }
   } catch (e) {}
   const q = encodeURIComponent(song.name + ' ' + song.singer)
-  const apis = [
-    { url: 'https://oiapi.net/api/MiGu_Music?msg=' + q + '&br=PQ&n=1', src: '咪咕音乐' },
-    { url: 'https://oiapi.net/api/Music_163?msg=' + q + '&quality=128', src: '网易云' },
-  ]
-  for (const a of apis) {
-    try {
-      const r = await fetchTimeout(a.url)
-      const j = await r.json()
-      const u = (j.data && (j.data.url || j.data.musicUrl)) || j.url
-      if (u && /^https?:\/\//i.test(u)) return { url: u, source: a.src }
-    } catch (e) {}
-  }
+  try {
+    const r = await fetchTimeout('https://oiapi.net/api/MiGu_Music?msg=' + q + '&br=PQ&n=1', { headers: BROWSER_HEADERS })
+    const j = await r.json()
+    const u = (j.data && (j.data.url || j.data.musicUrl)) || j.url
+    if (u && /^https?:\/\//i.test(u)) return { url: u, source: '咪咕音乐' }
+  } catch (e) {}
+  try {
+    const url = 'http://search.kuwo.cn/r.s?all=' + q + '&ft=music&itemset=web_2013&client=kt&pn=0&rn=5&rformat=json&encoding=utf8'
+    const r = await fetchTimeout(url, { headers: BROWSER_HEADERS })
+    const j = JSON.parse((await r.text()).replace(/'/g, '"'))
+    const first = ((j && j.abslist) || [])[0]
+    const rid = first && String(first.MUSICRID || '').split('_').pop()
+    if (rid) return { url: 'http://antiserver.kuwo.cn/anti.s?format=mp3&rid=' + rid + '&type=convert_url&response=res', source: '酷我音乐' }
+  } catch (e) {}
   return null
 }
 
@@ -74,7 +107,7 @@ function songFromListText(text, idx) {
   const lines = String(text || '').split('\n')
   for (const line of lines) {
     const m = line.match(/^(\d+)\.\s+(.+)\s+—\s+(.+)$/)
-    if (m && parseInt(m[1], 10) === idx + 1) return { name: m[2].trim(), singer: m[3].trim() }
+    if (m && parseInt(m[1], 10) === idx + 1) return { name: m[2].trim(), singer: m[3].replace(/【[^】]*】$/, '').trim() }
   }
   return null
 }
@@ -119,13 +152,30 @@ export default {
           await tg('sendMessage', { chat_id: chatId, text: '暂时无法获取链接，换一首试试' })
           return new Response('ok')
         }
-        const audioRes = await tg('sendAudio', {
-          chat_id: chatId,
-          audio: r.url,
-          title: song.name,
-          performer: song.singer,
-          caption: '🎵 ' + song.name + ' — ' + song.singer + '\n来源：' + r.source,
-        })
+        let audioRes = null
+        try {
+          const ar = await fetchTimeout(r.url, { headers: BROWSER_HEADERS }, 30000)
+          const blob = await ar.blob()
+          if (ar.ok && blob.size > 10240 && blob.size < 20 * 1024 * 1024) {
+            const form = new FormData()
+            form.append('chat_id', String(chatId))
+            form.append('audio', blob, song.name + ' - ' + song.singer + '.mp3')
+            form.append('title', song.name)
+            form.append('performer', song.singer)
+            form.append('caption', '🎵 ' + song.name + ' — ' + song.singer + '\n来源：' + r.source)
+            const up = await fetch('https://api.telegram.org/bot' + token + '/sendAudio', { method: 'POST', body: form })
+            audioRes = await up.json().catch(() => null)
+          }
+        } catch (e) {}
+        if (!audioRes || !audioRes.ok) {
+          audioRes = await tg('sendAudio', {
+            chat_id: chatId,
+            audio: r.url,
+            title: song.name,
+            performer: song.singer,
+            caption: '🎵 ' + song.name + ' — ' + song.singer + '\n来源：' + r.source,
+          })
+        }
         if (!audioRes || !audioRes.ok) {
           await tg('sendMessage', {
             chat_id: chatId,
@@ -166,12 +216,13 @@ export default {
         if (waitId) await tg('editMessageText', { chat_id: chatId, message_id: waitId, text: '没找到相关歌曲，换个关键词\n' + lastDebug })
         return new Response('ok')
       }
-      const list = songs.map((s, i) => (i + 1) + '. ' + s.name + ' — ' + s.singer).join('\n')
-      const row = songs.map((_, i) => ({ text: String(i + 1), callback_data: 'song:' + i }))
+      const list = songs.map((s, i) => (i + 1) + '. ' + s.name + ' — ' + s.singer + '【' + s.src + '】').join('\n')
+      const btns = songs.map((_, i) => ({ text: String(i + 1), callback_data: 'song:' + i }))
+      const row = [btns.slice(0, 5), btns.slice(5, 10)].filter((r) => r.length)
       const payload = {
         chat_id: chatId,
         text: '🎶 搜索「' + text + '」：\n\n' + list + '\n\n👇 点数字选歌',
-        reply_markup: { inline_keyboard: [row] },
+        reply_markup: { inline_keyboard: row },
       }
       if (waitId) await tg('editMessageText', { ...payload, message_id: waitId })
       else await tg('sendMessage', payload)
