@@ -1,0 +1,5 @@
+workers_dev = true
+name = "musicbot"
+main = "index.js"
+compatibility_date = "2024-11-01"
+account_id = "fc414d084fde130671dc5bc1a2d490ae"

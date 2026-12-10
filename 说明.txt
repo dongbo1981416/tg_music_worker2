@@ -1,0 +1,9 @@
+tg-music-bot Cloudflare Worker 版（部署到 chiianbot 所在账户）
+
+1. Cloudflare 后台切到 chiianbot 所在的账户，在该账户下创建 API 令牌（编辑 Cloudflare Workers 模板，区域策略删掉，帐户资源选该账户）。
+2. GitHub 仓库 Settings -> Secrets and variables -> Actions，更新 CF_API_TOKEN 为新令牌。
+3. 把 index.js、wrangler.toml、.github/workflows/deploy.yml 三个文件替换进仓库提交，等 Actions 变绿。
+4. Cloudflare 该账户 Workers 里打开 musicbot -> 设置 -> 变量和密钥，加加密密钥 BOT_TOKEN，值填音乐机器人 token。
+5. PowerShell 绑 webhook（<新token> 换成机器人 token）：
+   curl.exe "https://api.telegram.org/bot<新token>/setWebhook?url=https://musicbot.gh-fc4.workers.dev/teleworker"
+6. Telegram 里给机器人发 /start，再发歌名测试。
