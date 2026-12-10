@@ -73,31 +73,48 @@ async function search(keyword) {
   return merged
 }
 
-async function resolve(song) {
-  try {
-    const r = await fetchTimeout(
-      RESOLVE_API + '?name=' + encodeURIComponent(song.name) + '&singer=' + encodeURIComponent(song.singer) + '&sharecode=' + SHARECODE,
-      { headers: BROWSER_HEADERS },
-      25000
-    )
-    const j = await r.json()
-    if (j && j.url && /^https?:\/\//i.test(j.url)) return { url: j.url, source: j.source || '五源合一' }
-  } catch (e) {}
+async function resolvePrimary(song) {
+  const r = await fetchTimeout(
+    RESOLVE_API + '?name=' + encodeURIComponent(song.name) + '&singer=' + encodeURIComponent(song.singer) + '&sharecode=' + SHARECODE,
+    { headers: BROWSER_HEADERS },
+    25000
+  )
+  const j = await r.json()
+  if (j && j.url && /^https?:\/\//i.test(j.url)) return { url: j.url, source: j.source || '五源合一' }
+  return null
+}
+
+async function resolveMigu(song) {
   const q = encodeURIComponent(song.name + ' ' + song.singer)
-  try {
-    const r = await fetchTimeout('https://oiapi.net/api/MiGu_Music?msg=' + q + '&br=PQ&n=1', { headers: BROWSER_HEADERS })
-    const j = await r.json()
-    const u = (j.data && (j.data.url || j.data.musicUrl)) || j.url
-    if (u && /^https?:\/\//i.test(u)) return { url: u, source: '咪咕音乐' }
-  } catch (e) {}
-  try {
-    const url = 'http://search.kuwo.cn/r.s?all=' + q + '&ft=music&itemset=web_2013&client=kt&pn=0&rn=5&rformat=json&encoding=utf8'
-    const r = await fetchTimeout(url, { headers: BROWSER_HEADERS })
-    const j = JSON.parse((await r.text()).replace(/'/g, '"'))
-    const first = ((j && j.abslist) || [])[0]
-    const rid = first && String(first.MUSICRID || '').split('_').pop()
-    if (rid) return { url: 'http://antiserver.kuwo.cn/anti.s?format=mp3&rid=' + rid + '&type=convert_url&response=res', source: '酷我音乐' }
-  } catch (e) {}
+  const r = await fetchTimeout('https://oiapi.net/api/MiGu_Music?msg=' + q + '&br=PQ&n=1', { headers: BROWSER_HEADERS })
+  const j = await r.json()
+  const u = (j.data && (j.data.url || j.data.musicUrl)) || j.url
+  if (u && /^https?:\/\//i.test(u)) return { url: u, source: '咪咕音乐' }
+  return null
+}
+
+async function resolveKuwo(song) {
+  const q = encodeURIComponent(song.name + ' ' + song.singer)
+  const url = 'http://search.kuwo.cn/r.s?all=' + q + '&ft=music&itemset=web_2013&client=kt&pn=0&rn=5&rformat=json&encoding=utf8'
+  const r = await fetchTimeout(url, { headers: BROWSER_HEADERS })
+  const j = JSON.parse((await r.text()).replace(/'/g, '"'))
+  const first = ((j && j.abslist) || [])[0]
+  const rid = first && String(first.MUSICRID || '').split('_').pop()
+  if (rid) return { url: 'http://antiserver.kuwo.cn/anti.s?format=mp3&rid=' + rid + '&type=convert_url&response=res', source: '酷我音乐' }
+  return null
+}
+
+async function resolve(song) {
+  // Prefer the source the song was listed under, then fall back to the others.
+  let order = [resolvePrimary, resolveMigu, resolveKuwo]
+  if (song.src === '酷我') order = [resolveKuwo, resolvePrimary, resolveMigu]
+  else if (song.src === '酷狗') order = [resolveKuwo, resolveMigu, resolvePrimary]
+  for (const fn of order) {
+    try {
+      const r = await fn(song)
+      if (r) return r
+    } catch (e) {}
+  }
   return null
 }
 
@@ -107,7 +124,7 @@ function songFromListText(text, idx) {
   const lines = String(text || '').split('\n')
   for (const line of lines) {
     const m = line.match(/^(\d+)\.\s+(.+)\s+—\s+(.+)$/)
-    if (m && parseInt(m[1], 10) === idx + 1) return { name: m[2].trim(), singer: m[3].replace(/【[^】]*】$/, '').trim() }
+    if (m && parseInt(m[1], 10) === idx + 1) { const tag = m[3].match(/【([^】]*)】$/); return { name: m[2].trim(), singer: m[3].replace(/【[^】]*】$/, '').trim(), src: tag ? tag[1] : '' } }
   }
   return null
 }
