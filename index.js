@@ -20,12 +20,15 @@ async function fetchTimeout(url, opts = {}, ms = 20000) {
   }
 }
 
+let lastDebug = ''
 async function search(keyword) {
   try {
-    const r = await fetchTimeout(SEARCH_API + '?kw=' + encodeURIComponent(keyword) + '&sharecode=' + SHARECODE)
-    const j = await r.json()
+    const r = await fetchTimeout(SEARCH_API + '?kw=' + encodeURIComponent(keyword) + '&sharecode=' + SHARECODE, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36', 'Referer': 'https://a6f1e0516773f4d59.app.workbuddy.host/' } })
+    const txt = await r.text()
+    lastDebug = 'primary ' + r.status + ' len=' + txt.length + ' ' + txt.slice(0, 120)
+    const j = JSON.parse(txt)
     if (j && Array.isArray(j.songs) && j.songs.length) return j.songs.slice(0, 8)
-  } catch (e) {}
+  } catch (e) { lastDebug = 'primary err ' + String(e) }
   try {
     const url = 'https://music.163.com/api/search/get/web?s=' + encodeURIComponent(keyword) + '&type=1&offset=0&limit=8'
     const r = await fetchTimeout(url, { headers: { Referer: 'https://music.163.com', Cookie: 'appver=2.0.2' } })
@@ -151,7 +154,7 @@ export default {
       const waitId = wait && wait.result && wait.result.message_id
       const songs = await search(text)
       if (!songs.length) {
-        if (waitId) await tg('editMessageText', { chat_id: chatId, message_id: waitId, text: '没找到相关歌曲，换个关键词' })
+        if (waitId) await tg('editMessageText', { chat_id: chatId, message_id: waitId, text: '没找到相关歌曲，换个关键词\n' + lastDebug })
         return new Response('ok')
       }
       const list = songs.map((s, i) => (i + 1) + '. ' + s.name + ' — ' + s.singer).join('\n')
