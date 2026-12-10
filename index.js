@@ -119,11 +119,20 @@ export default {
           await tg('sendMessage', { chat_id: chatId, text: '暂时无法获取链接，换一首试试' })
           return new Response('ok')
         }
-        await tg('sendMessage', {
+        const audioRes = await tg('sendAudio', {
           chat_id: chatId,
-          parse_mode: 'HTML',
-          text: '🎵 <b>' + esc(song.name) + '</b> — ' + esc(song.singer) + '\n来源：' + esc(r.source) + '\n\n<a href="' + esc(r.url) + '">▶️ 点击播放 / 下载</a>',
+          audio: r.url,
+          title: song.name,
+          performer: song.singer,
+          caption: '🎵 ' + song.name + ' — ' + song.singer + '\n来源：' + r.source,
         })
+        if (!audioRes || !audioRes.ok) {
+          await tg('sendMessage', {
+            chat_id: chatId,
+            parse_mode: 'HTML',
+            text: '🎵 <b>' + esc(song.name) + '</b> — ' + esc(song.singer) + '\n来源：' + esc(r.source) + '\n\n<a href="' + esc(r.url) + '">▶️ 点击播放 / 下载</a>',
+          })
+        }
         return new Response('ok')
       }
 
