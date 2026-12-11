@@ -6,6 +6,8 @@ const SEARCH_API = 'https://a6f1e0516773f4d59.app.workbuddy.host/api/search'
 const RESOLVE_API = 'https://a6f1e0516773f4d59.app.workbuddy.host/api/url'
 const SHARECODE = 'FXDKTTSSVH'
 
+function unesc(s) { return String(s || '').replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/&nbsp;/g, ' ') }
+
 function esc(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
@@ -37,8 +39,8 @@ async function searchKuwo(keyword) {
   const txt = await r.text()
   const j = JSON.parse(txt.replace(/'/g, '"'))
   return ((j && j.abslist) || []).map((s) => ({
-    name: String(s.SONGNAME || '').replace(/&nbsp;/g, ' '),
-    singer: String(s.ARTIST || '').replace(/&nbsp;/g, ' '),
+    name: unesc(s.SONGNAME),
+    singer: unesc(s.ARTIST),
     src: '酷我',
   })).filter((s) => s.name)
 }
@@ -47,7 +49,7 @@ async function searchKugou(keyword) {
   const url = 'http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=' + encodeURIComponent(keyword) + '&page=1&pagesize=8'
   const r = await fetchTimeout(url, { headers: BROWSER_HEADERS })
   const j = await r.json()
-  return (((j.data || {}).info) || []).map((s) => ({ name: s.songname, singer: s.singername, src: '酷狗' })).filter((s) => s.name)
+  return (((j.data || {}).info) || []).map((s) => ({ name: unesc(s.songname), singer: unesc(s.singername), src: '酷狗' })).filter((s) => s.name)
 }
 
 async function search(keyword) {
