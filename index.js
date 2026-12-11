@@ -104,11 +104,61 @@ async function resolveKuwo(song) {
   return null
 }
 
+
+// 墨澜聚合音源 v2.3.5 (LX) backends: kw via ikun/wwwweb, kg via xinghai/baiji
+async function molanKuwo(song) {
+  const q = encodeURIComponent(song.name + ' ' + song.singer)
+  const url = 'http://search.kuwo.cn/r.s?all=' + q + '&ft=music&itemset=web_2013&client=kt&pn=0&rn=5&rformat=json&encoding=utf8'
+  const r = await fetchTimeout(url, { headers: BROWSER_HEADERS }, 10000)
+  const j = JSON.parse((await r.text()).replace(/'/g, '"'))
+  const first = ((j && j.abslist) || [])[0]
+  const rid = first && String(first.MUSICRID || '').split('_').pop()
+  if (!rid) return null
+  const res = await fetchTimeout('https://c.wwwweb.top/music/url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'lx-music-desktop/2.10.1', 'X-Api-Key': '' },
+    body: JSON.stringify({ source: 'kw', musicId: rid, quality: '320k' }),
+  }, 8000)
+  const d = await res.json().catch(() => null)
+  if (d && d.code === 200 && d.url) return { url: d.url, source: '墨澜音源·酷我' }
+  return null
+}
+
+async function molanKugou(song) {
+  const q = encodeURIComponent(song.name + ' ' + song.singer)
+  const r = await fetchTimeout('http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=' + q + '&page=1&pagesize=5', { headers: BROWSER_HEADERS }, 10000)
+  const j = await r.json()
+  const first = (((j.data || {}).info) || [])[0]
+  const hash = first && first.hash
+  if (!hash) return null
+  const tries = [
+    'https://yy.zddyr.top/lx/api/?source=kg&quality=320k&mainHash=' + hash,
+    'http://103.79.184.97/api/music/url?source=kg&songId=' + hash + '&quality=320k&key=MOLAN-BAIJI',
+  ]
+  for (const u of tries) {
+    try {
+      const res = await fetchTimeout(u, { headers: { 'User-Agent': 'Mozilla/5.0', 'X-Card-Key': 'MOLAN-BAIJI' } }, 8000)
+      const d = await res.json().catch(() => null)
+      const url = d && (d.url || (d.data && d.data.url))
+      if (url && /^https?:\/\//i.test(url)) return { url, source: '墨澜音源·酷狗' }
+    } catch (e) {}
+  }
+  return null
+}
+
+async function resolveMolan(song) {
+  const results = await Promise.allSettled([molanKuwo(song), molanKugou(song)])
+  for (const r of results) {
+    if (r.status === 'fulfilled' && r.value) return r.value
+  }
+  return null
+}
+
 async function resolve(song) {
   // Prefer the source the song was listed under, then fall back to the others.
-  let order = [resolvePrimary, resolveMigu, resolveKuwo]
-  if (song.src === '酷我') order = [resolveKuwo, resolvePrimary, resolveMigu]
-  else if (song.src === '酷狗') order = [resolveKuwo, resolveMigu, resolvePrimary]
+  let order = [resolveMolan, resolvePrimary, resolveMigu, resolveKuwo]
+  if (song.src === '酷我') order = [resolveMolan, resolveKuwo, resolvePrimary, resolveMigu]
+  else if (song.src === '酷狗') order = [resolveMolan, resolveKuwo, resolveMigu, resolvePrimary]
   for (const fn of order) {
     try {
       const r = await fn(song)
