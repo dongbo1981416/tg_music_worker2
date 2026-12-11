@@ -116,12 +116,9 @@ async function molanKuwo(song) {
   const first = ((j && j.abslist) || [])[0]
   const rid = first && String(first.MUSICRID || '').split('_').pop()
   if (!rid) return null
-  // kwstream master 直链 (FLAC), 先探活
-  const stream = 'http://175.27.166.236:8928/kwstream?id=' + rid + '&level=master&stream=1'
-  try {
-    const probe = await fetchTimeout(stream, { headers: { ...BROWSER_HEADERS, Range: 'bytes=0-1023' } }, 8000)
-    if (probe.ok || probe.status === 206) return { url: stream, source: '墨澜音源·酷我FLAC', ext: 'flac' }
-  } catch (e) {}
+  // kwstream hires 直链 (FLAC); Worker 内探活会失败, 直接返回
+  const stream = 'http://175.27.166.236:8928/kwstream?id=' + rid + '&level=hires&stream=1'
+  return { url: stream, source: '墨澜音源·酷我FLAC', ext: 'flac' }
   const res = await fetchTimeout('https://c.wwwweb.top/music/url', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'User-Agent': 'lx-music-desktop/2.10.1', 'X-Api-Key': '' },
@@ -229,9 +226,9 @@ export default {
         }
         let audioRes = null
         try {
-          const ar = await fetchTimeout(r.url, { headers: BROWSER_HEADERS }, 30000)
+          const ar = await fetchTimeout(r.url, { headers: BROWSER_HEADERS }, 60000)
           const blob = await ar.blob()
-          if (ar.ok && blob.size > 10240 && blob.size < 20 * 1024 * 1024) {
+          if (ar.ok && blob.size > 10240 && blob.size < 49 * 1024 * 1024) {
             const form = new FormData()
             form.append('chat_id', String(chatId))
             form.append('audio', blob, song.name + ' - ' + song.singer + '.' + (r.ext || 'mp3'))
