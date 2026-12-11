@@ -116,6 +116,12 @@ async function molanKuwo(song) {
   const first = ((j && j.abslist) || [])[0]
   const rid = first && String(first.MUSICRID || '').split('_').pop()
   if (!rid) return null
+  // kwstream master 直链 (FLAC), 先探活
+  const stream = 'http://175.27.166.236:8928/kwstream?id=' + rid + '&level=master&stream=1'
+  try {
+    const probe = await fetchTimeout(stream, { headers: { ...BROWSER_HEADERS, Range: 'bytes=0-1023' } }, 8000)
+    if (probe.ok || probe.status === 206) return { url: stream, source: '墨澜音源·酷我FLAC', ext: 'flac' }
+  } catch (e) {}
   const res = await fetchTimeout('https://c.wwwweb.top/music/url', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'User-Agent': 'lx-music-desktop/2.10.1', 'X-Api-Key': '' },
@@ -228,7 +234,7 @@ export default {
           if (ar.ok && blob.size > 10240 && blob.size < 20 * 1024 * 1024) {
             const form = new FormData()
             form.append('chat_id', String(chatId))
-            form.append('audio', blob, song.name + ' - ' + song.singer + '.mp3')
+            form.append('audio', blob, song.name + ' - ' + song.singer + '.' + (r.ext || 'mp3'))
             form.append('title', song.name)
             form.append('performer', song.singer)
             form.append('caption', '🎵 ' + song.name + ' — ' + song.singer + '\n来源：' + r.source)
