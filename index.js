@@ -161,9 +161,9 @@ async function resolveMolan(song) {
 
 async function resolve(song) {
   // Prefer the source the song was listed under, then fall back to the others.
-  let order = [resolveMolan, resolvePrimary, resolveMigu, resolveKuwo]
-  if (song.src === '酷我') order = [resolveMolan, resolveKuwo, resolvePrimary, resolveMigu]
-  else if (song.src === '酷狗') order = [resolveMolan, resolveKuwo, resolveMigu, resolvePrimary]
+  let order = [resolvePrimary, resolveMigu, resolveKuwo, resolveMolan]
+  if (song.src === '酷我') order = [resolveKuwo, resolvePrimary, resolveMigu, resolveMolan]
+  else if (song.src === '酷狗') order = [resolveKuwo, resolveMigu, resolvePrimary, resolveMolan]
   for (const fn of order) {
     try {
       const r = await fn(song)
@@ -254,6 +254,18 @@ export default {
             parse_mode: 'HTML',
             text: '🎵 <b>' + esc(song.name) + '</b> — ' + esc(song.singer) + '\n来源：' + esc(r.source) + '\n\n<a href="' + esc(r.url) + '">▶️ 点击播放 / 下载</a>',
           })
+        }
+        if (!String(r.source).includes('墨澜')) {
+          try {
+            const molan = await resolveMolan(song)
+            if (molan) {
+              await tg('sendMessage', {
+                chat_id: chatId,
+                parse_mode: 'HTML',
+                text: '🎧 墨澜音源 FLAC：<a href="' + esc(molan.url) + '">点击下载无损</a>',
+              })
+            }
+          } catch (e) {}
         }
         return new Response('ok')
       }
