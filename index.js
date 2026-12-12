@@ -25,16 +25,16 @@ async function fetchTimeout(url, opts = {}, ms = 20000) {
 let lastDebug = ''
 const BROWSER_HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36' }
 
-async function searchPrimary(keyword) {
+async function searchPrimary(keyword, page = 1) {
   const r = await fetchTimeout(SEARCH_API + '?kw=' + encodeURIComponent(keyword) + '&sharecode=' + SHARECODE, { headers: { ...BROWSER_HEADERS, Referer: 'https://a6f1e0516773f4d59.app.workbuddy.host/' } })
   const txt = await r.text()
   lastDebug = 'primary ' + r.status + ' len=' + txt.length
   const j = JSON.parse(txt)
-  return ((j && j.songs) || []).map((s) => ({ name: s.name, singer: s.singer, src: '五源合一' }))
+  return ((j && j.songs) || []).map((s) => ({ name: s.name, singer: s.singer, src: '五源合一' })).slice((page-1)*10, page*10)
 }
 
-async function searchKuwo(keyword) {
-  const url = 'http://search.kuwo.cn/r.s?all=' + encodeURIComponent(keyword) + '&ft=music&itemset=web_2013&client=kt&pn=0&rn=8&rformat=json&encoding=utf8'
+async function searchKuwo(keyword, page = 1) {
+  const url = 'http://search.kuwo.cn/r.s?all=' + encodeURIComponent(keyword) + '&ft=music&itemset=web_2013&client=kt&pn=' + (page-1) + '&rn=10&rformat=json&encoding=utf8'
   const r = await fetchTimeout(url, { headers: BROWSER_HEADERS })
   const txt = await r.text()
   const j = JSON.parse(txt.replace(/'/g, '"'))
@@ -45,18 +45,20 @@ async function searchKuwo(keyword) {
   })).filter((s) => s.name)
 }
 
-async function searchKugou(keyword) {
-  const url = 'http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=' + encodeURIComponent(keyword) + '&page=1&pagesize=8'
+async function searchKugou(keyword, page = 1) {
+  const url = 'http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=' + encodeURIComponent(keyword) + '&page=' + page + '&pagesize=10'
   const r = await fetchTimeout(url, { headers: BROWSER_HEADERS })
   const j = await r.json()
   return (((j.data || {}).info) || []).map((s) => ({ name: unesc(s.songname), singer: unesc(s.singername), src: '酷狗' })).filter((s) => s.name)
 }
 
-async function search(keyword) {
-  const results = await Promise.allSettled([searchPrimary(keyword), searchKuwo(keyword), searchKugou(keyword)])
+async function search(keyword, src = 'all', page = 1) {
+  if (src === 'primary') return searchPrimary(keyword, page).catch(() => [])
+  if (src === 'kuwo') return searchKuwo(keyword, page).catch(() => [])
+  if (src === 'kugou') return searchKugou(keyword, page).catch(() => [])
+  const results = await Promise.allSettled([searchPrimary(keyword, page), searchKuwo(keyword, page), searchKugou(keyword, page)])
   const seen = new Set()
   const merged = []
-  // interleave sources so every source shows up in the list
   const lists = results.map((r) => (r.status === 'fulfilled' ? r.value : []))
   for (let i = 0; merged.length < 10; i++) {
     let added = false
@@ -73,6 +75,25 @@ async function search(keyword) {
     if (!added) break
   }
   return merged
+}
+
+const SRC_NAMES = { all: '全部', primary: '五源合一', kuwo: '酷我', kugou: '酷狗' }
+
+function listPayload(chatId, keyword, src, page, songs) {
+  const list = songs.map((s, i) => (i + 1) + '. ' + s.name + ' — ' + s.singer + '【' + s.src + '】').join('\n')
+  const btns = songs.map((_, i) => ({ text: String(i + 1), callback_data: 'song:' + i }))
+  const rows = [btns.slice(0, 5), btns.slice(5, 10)].filter((r) => r.length)
+  rows.push([
+    { text: '⬅️ 上一页', callback_data: 'pg:' + src + ':' + Math.max(1, page - 1) },
+    { text: '第' + page + '页', callback_data: 'noop' },
+    { text: '下一页 ➡️', callback_data: 'pg:' + src + ':' + (page + 1) },
+  ])
+  rows.push(Object.keys(SRC_NAMES).map((k) => ({ text: (k === src ? '✅' : '') + SRC_NAMES[k], callback_data: 'pg:' + k + ':1' })))
+  return {
+    chat_id: chatId,
+    text: '🎶 搜索「' + keyword + '」源:' + SRC_NAMES[src] + ' 页:' + page + '\n\n' + (list || '这一页没结果') + '\n\n👇 点数字选歌',
+    reply_markup: { inline_keyboard: rows },
+  }
 }
 
 async function resolvePrimary(song) {
@@ -212,6 +233,17 @@ export default {
         const cb = body.callback_query
         const chatId = cb.message.chat.id
         await tg('answerCallbackQuery', { callback_query_id: cb.id, text: '解析中…' })
+        if (cb.data === 'noop') return new Response('ok')
+        const pgm = String(cb.data || '').match(/^pg:(all|primary|kuwo|kugou):(\d+)$/)
+        if (pgm) {
+          const hm = String(cb.message.text || '').match(/搜索「(.+?)」/)
+          const keyword = hm ? hm[1] : ''
+          const src = pgm[1]
+          const page = Math.max(1, parseInt(pgm[2], 10))
+          const songs = keyword ? await search(keyword, src, page) : []
+          await tg('editMessageText', { ...listPayload(chatId, keyword, src, page, songs), message_id: cb.message.message_id })
+          return new Response('ok')
+        }
         const m = String(cb.data || '').match(/^song:(\d+)$/)
         if (!m) return new Response('ok')
         const song = songFromListText(cb.message.text, parseInt(m[1], 10))
@@ -279,14 +311,21 @@ export default {
         await tg('sendMessage', {
           chat_id: chatId,
           parse_mode: 'HTML',
-          text: '🎵 <b>音乐机器人已就绪</b>\n\n直接发送 <b>歌名</b> 或 <b>歌手+歌名</b> 搜索，点数字选歌。',
+          text: '🎵 <b>音乐机器人已就绪</b>\n\n直接发送 <b>歌名</b> 或 <b>歌手+歌名</b> 搜索，点数字选歌。\n\n/search 关键词 — 全部源搜索\n/kuwo 关键词 — 只搜酷我\n/kugou 关键词 — 只搜酷狗\n/netease 关键词 — 五源合一\n/status — 机器人状态',
         })
         return new Response('ok')
       }
-      if (text.startsWith('/search')) {
-        text = text.replace(/^\/search(@\w+)?\s*/, '').trim()
+      if (text === '/status') {
+        await tg('sendMessage', { chat_id: chatId, text: '✅ 运行中\n源：五源合一 / 酷我 / 酷狗 / 咪咕 / 墨澜FLAC' })
+        return new Response('ok')
+      }
+      let src = 'all'
+      const cmdm = text.match(/^\/(search|music|kuwo|kugou|netease|qq)(@\w+)?\s*(.*)$/)
+      if (cmdm) {
+        src = { kuwo: 'kuwo', kugou: 'kugou', netease: 'primary', qq: 'primary' }[cmdm[1]] || 'all'
+        text = (cmdm[3] || '').trim()
         if (!text) {
-          await tg('sendMessage', { chat_id: chatId, text: '用法：/search 歌名或歌手' })
+          await tg('sendMessage', { chat_id: chatId, text: '用法：/' + cmdm[1] + ' 歌名或歌手' })
           return new Response('ok')
         }
       } else if (text.startsWith('/')) {
@@ -295,19 +334,12 @@ export default {
 
       const wait = await tg('sendMessage', { chat_id: chatId, text: '🔍 搜索中…' })
       const waitId = wait && wait.result && wait.result.message_id
-      const songs = await search(text)
+      const songs = await search(text, src, 1)
       if (!songs.length) {
         if (waitId) await tg('editMessageText', { chat_id: chatId, message_id: waitId, text: '没找到相关歌曲，换个关键词\n' + lastDebug })
         return new Response('ok')
       }
-      const list = songs.map((s, i) => (i + 1) + '. ' + s.name + ' — ' + s.singer + '【' + s.src + '】').join('\n')
-      const btns = songs.map((_, i) => ({ text: String(i + 1), callback_data: 'song:' + i }))
-      const row = [btns.slice(0, 5), btns.slice(5, 10)].filter((r) => r.length)
-      const payload = {
-        chat_id: chatId,
-        text: '🎶 搜索「' + text + '」：\n\n' + list + '\n\n👇 点数字选歌',
-        reply_markup: { inline_keyboard: row },
-      }
+      const payload = listPayload(chatId, text, src, 1, songs)
       if (waitId) await tg('editMessageText', { ...payload, message_id: waitId })
       else await tg('sendMessage', payload)
       return new Response('ok')
